@@ -1039,7 +1039,7 @@
                 "selfScore": "[15,15,20,5,10,4.5,15,15,0]"
             };
             const month = "2026年8月"
-            const userid = "3fc1e7f8"
+            const userid = "ddd8cbf6"
             const record = "recvuB5cJPQh2E"
             const checker = "陈淑玲"
             const signature = ""
@@ -1050,32 +1050,33 @@
             const FROM_DATA_FIELDS = ['completion', 'selfScore', 'comment', 'score', 'ceo'];
             // 浏览器缓存名，与 initFromDataCache 逻辑的 CACHE_KEY 保持一致
             const FROM_DATA_CACHE_KEY = 'kpiFormDraft';
-            const CACHE_DEBOUNCE = 10 * 1000;
-            const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+            const CACHE_DEBOUNCE = 10 * 1000; // 保存防抖间隔
+
+            // kpiFormDraft 以对象结构保存：一级键为 form["userid"] + 全局 userid，键值在 FromData 基础上合并 { name, userid }
+            function getCacheKey() {
+                return form["userid"] + userid;
+            }
 
             function readCache(key) {
                 try {
                     const raw = localStorage.getItem(key);
                     if (!raw) return null;
-                    const cached = JSON.parse(raw);
-                    if (!cached || cached.month !== month || cached.userid !== userid) return null;
-                    const savedAt = new Date(cached.savedAt).getTime();
-                    if (!isFinite(savedAt) || Date.now() - savedAt > CACHE_MAX_AGE) {
-                        localStorage.removeItem(key);
-                        return null;
-                    }
-                    return cached;
+                    const store = JSON.parse(raw);
+                    if (!store || typeof store !== 'object') return null;
+                    const entry = store[getCacheKey()];
+                    if (!entry || typeof entry !== 'object') return null;
+                    return entry;
                 } catch (e) {
                     console.error('缓存读取失败:', key, e);
                     return null;
                 }
             }
 
-            // 读取 FromData：优先读取浏览器缓存中与当前 month/userid 匹配、未过期的数据
+            // 读取 FromData：取 kpiFormDraft 中键为 form["userid"] + 全局 userid 的键值
             // FromData 与 dataRaw 同构：{ completion: [...], selfScore: [...], comment: [...], score: [...], ceo: [...] }
             let FromData = (function loadFromData() {
                 const cached = readCache(FROM_DATA_CACHE_KEY);
-                return cached ? (cached.FromData || null) : null;
+                return cached ? cached : null;
             })();
 
             // 判断某个字段的值是否有效：文本类字段要求非空，评分字段要求是数字
@@ -1961,9 +1962,23 @@
                     return null;
                 }
 
+                // 判断某个属性对应的列是否真实生成在页面中，用于跳过不存在的列
+                function isFieldColumnExists(field) {
+                    const scoreColumns = window.scoreColumns || [];
+                    if (field === 'completion') return true;
+                    if (field === 'comment') return !isSelfAssessment;
+                    const scoreIndex = { selfScore: 0, score: 1, ceo: 2 }[field];
+                    if (scoreIndex === undefined) return false;
+                    if (scoreIndex >= scoreColumns.length) return false;
+                    const shouldHideColumn = (userid !== form["ceoid"] && checker !== form["ceo"]) && scoreIndex === 2;
+                    return !shouldHideColumn;
+                }
+
                 function collectFromData() {
                     const result = {};
-                    FROM_DATA_FIELDS.forEach(function (field) {
+                    // 只处理页面中真实存在的列，不存在的列不写入缓存（也不覆盖已有缓存）
+                    const activeFields = FROM_DATA_FIELDS.filter(isFieldColumnExists);
+                    activeFields.forEach(function (field) {
                         result[field] = [];
                     });
                     const tbody = document.querySelector('table tbody');
@@ -1978,13 +1993,13 @@
                         row.querySelectorAll('textarea, input').forEach(function (el) {
                             if (el.classList.contains('total-sum-input')) return;
                             const field = getFieldByElement(el);
-                            if (!field || FROM_DATA_FIELDS.indexOf(field) === -1) return;
+                            if (!field || activeFields.indexOf(field) === -1) return;
                             if (!isFieldValid(field, el.value)) return;
                             values[idx] = values[idx] || {};
                             values[idx][field] = (field === 'completion' || field === 'comment') ? el.value : parseFloat(el.value);
                         });
                     });
-                    FROM_DATA_FIELDS.forEach(function (field) {
+                    activeFields.forEach(function (field) {
                         const list = [];
                         for (let i = 0; i <= maxIndex; i++) {
                             const rowValues = values[i];
@@ -1996,26 +2011,66 @@
                     return result;
                 }
 
+                // 读取当前 form["userid"] 下已存在的缓存数据，用于合并未参与本次采集的列
+                function readExistingCache() {
+                    const entry = readCache(FROM_DATA_CACHE_KEY);
+                    return entry || null;
+                }
+
+                // 键值为 FromData 各词条数组，并合并 { name: form["name"], userid: 全局变量 userid }
                 function buildCacheEntry(fromData) {
-                    return {
-                        month: month,
-                        userid: userid,
-                        checker: checker,
-                        savedAt: new Date().toISOString(),
-                        FromData: fromData
-                    };
+                    const entry = {};
+                    FROM_DATA_FIELDS.forEach(function (field) {
+                        if (Array.isArray(fromData[field])) entry[field] = fromData[field];
+                    });
+                    entry.name = form["name"];
+                    return entry;
                 }
 
                 function writeCache(fromData) {
                     try {
-                        localStorage.setItem(FROM_DATA_CACHE_KEY, JSON.stringify(buildCacheEntry(fromData)));
+                        const raw = localStorage.getItem(FROM_DATA_CACHE_KEY);
+                        let store = {};
+                        if (raw) {
+                            try {
+                                const parsed = JSON.parse(raw);
+                                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) store = parsed;
+                            } catch (e) {
+                                store = {};
+                            }
+                        }
+                        // 一级键为 form["userid"] + 全局 userid，仅更新当前用户的键值，保留其他用户的数据
+                        store[getCacheKey()] = buildCacheEntry(fromData);
+                        localStorage.setItem(FROM_DATA_CACHE_KEY, JSON.stringify(store));
                     } catch (e) {
                         console.error('FromData 缓存保存失败:', e);
                     }
                 }
 
                 function saveFromData() {
-                    FromData = collectFromData();
+                    const collected = collectFromData();
+                    // 不存在的列不参与本次处理：保留缓存中原有的对应数据，避免被空数组覆盖
+                    const previous = readExistingCache();
+                    const merged = {};
+                    FROM_DATA_FIELDS.forEach(function (field) {
+                        if (collected[field] !== undefined) {
+                            merged[field] = collected[field];
+                        } else if (previous && Array.isArray(previous[field])) {
+                            merged[field] = previous[field];
+                        }
+                    });
+                    // 各有效列的行数取最大值，短列补空值保持对齐
+                    const activeFields = Object.keys(merged);
+                    let maxLen = 0;
+                    activeFields.forEach(function (field) {
+                        if (merged[field].length > maxLen) maxLen = merged[field].length;
+                    });
+                    activeFields.forEach(function (field) {
+                        const list = merged[field];
+                        for (let i = list.length; i < maxLen; i++) list[i] = '';
+                        merged[field] = list;
+                    });
+                    FromData = merged;
                     writeCache(FromData);
                     console.log('表格内容已缓存为 FromData:', FromData);
                 }
