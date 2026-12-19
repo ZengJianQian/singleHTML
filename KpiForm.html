@@ -1048,55 +1048,72 @@
         <script>
             // 定期缓存的词条（与 dataRaw 的属性名保持一致）
             const FROM_DATA_FIELDS = ['completion', 'selfScore', 'comment', 'score', 'ceo'];
-            // 浏览器缓存名，与 2426 逻辑的 CACHE_KEY 保持一致
+            // 浏览器缓存名，与 initFromDataCache 逻辑的 CACHE_KEY 保持一致
             const FROM_DATA_CACHE_KEY = 'kpiFormDraft';
-            // 读取 FromData：优先读取浏览器缓存中与当前 month/userid 匹配、未过期的数据
-            // FromData 与 dataRaw 同构：{ completion: [...], selfScore: [...], comment: [...], score: [...], ceo: [...] }
-            let FromData = (function loadFromData() {
+            const CACHE_DEBOUNCE = 10 * 1000;
+            const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+
+            function readCache(key) {
                 try {
-                    const raw = localStorage.getItem(FROM_DATA_CACHE_KEY);
+                    const raw = localStorage.getItem(key);
                     if (!raw) return null;
                     const cached = JSON.parse(raw);
                     if (!cached || cached.month !== month || cached.userid !== userid) return null;
                     const savedAt = new Date(cached.savedAt).getTime();
-                    if (!isFinite(savedAt) || Date.now() - savedAt > 7 * 24 * 60 * 60 * 1000) {
-                        localStorage.removeItem(FROM_DATA_CACHE_KEY);
+                    if (!isFinite(savedAt) || Date.now() - savedAt > CACHE_MAX_AGE) {
+                        localStorage.removeItem(key);
                         return null;
                     }
-                    return cached.FromData || null;
+                    return cached;
                 } catch (e) {
-                    console.error('FromData 缓存读取失败:', e);
+                    console.error('缓存读取失败:', key, e);
                     return null;
                 }
+            }
+
+            // 读取 FromData：优先读取浏览器缓存中与当前 month/userid 匹配、未过期的数据
+            // FromData 与 dataRaw 同构：{ completion: [...], selfScore: [...], comment: [...], score: [...], ceo: [...] }
+            let FromData = (function loadFromData() {
+                const cached = readCache(FROM_DATA_CACHE_KEY);
+                return cached ? (cached.FromData || null) : null;
             })();
+
+            // 判断某个字段的值是否有效：文本类字段要求非空，评分字段要求是数字
+            function isFieldValid(field, value) {
+                if (field === 'completion' || field === 'comment') {
+                    return typeof value === 'string' && value.trim() !== '';
+                }
+                return isFinite(parseFloat(value));
+            }
+
             // 将 FromData 合并进 dataRaw：dataRaw 为空或无效的项用缓存值补齐，结果仍保持 JSON 字符串格式
-            (function mergeFromData(dataRaw, FromData) {
-                if (!FromData || typeof FromData !== 'object') return;
-                const isValid = (field, value) => {
-                    if (field === 'completion' || field === 'comment') return typeof value === 'string' && value.trim() !== '';
-                    return isFinite(parseFloat(value));
-                };
+            function mergeFromDataFieldData(target, fromData) {
+                if (!fromData || typeof fromData !== 'object') return target;
                 FROM_DATA_FIELDS.forEach(function (field) {
-                    const rawValue = dataRaw[field];
+                    const rawValue = target[field];
                     let base = [];
                     if (typeof rawValue === 'string') {
                         try { base = JSON.parse(rawValue); } catch (e) { base = []; }
                     } else if (Array.isArray(rawValue)) {
                         base = rawValue.slice();
                     }
-                    const cachedList = FromData[field];
+                    const cachedList = fromData[field];
                     if (!Array.isArray(cachedList) || cachedList.length === 0) return;
                     let changed = false;
                     cachedList.forEach(function (value, index) {
                         if (value === '' || value === null || value === undefined) return;
-                        if (!isValid(field, base[index])) {
+                        if (!isFieldValid(field, base[index])) {
                             base[index] = value;
                             changed = true;
                         }
                     });
-                    if (changed) dataRaw[field] = JSON.stringify(base);
+                    if (changed) target[field] = JSON.stringify(base);
                 });
-            })(dataRaw, FromData);
+                return target;
+            }
+
+            // 将 FromData 合并进 dataRaw：dataRaw 为空或无效的项用缓存值补齐，结果仍保持 JSON 字符串格式
+            mergeFromDataFieldData(dataRaw, FromData);
             let signatureValue = true;
             if (typeof signature === 'string' && signature.trim().length > 0 && signature.startsWith('data:image/')) {
                 window.signatureBase64 = signature;
@@ -1224,8 +1241,6 @@
                         firstTaskRowspan = extraRows + 1;
                     }
                 }
-                // 获取默认分数
-                const getDefaultScore = (taskName) => taskName === '特别贡献' ? '10' : '';
 
                 // 生成评分列HTML
                 function generateScoreColumnsHTML(score, rowIndex) {
@@ -1391,7 +1406,7 @@
 
                             // 生成剩余的合并行（同一任务名，无独立任务列）
                             for (let m = 1; m < firstTaskRowspan; m++) {
-                                const mergeScore = scoreList[scoreIndex] || '10'; // getDefaultScore(firstTaskName);
+                                const mergeScore = scoreList[scoreIndex] || '10';
                                 const mergeStandardContent = standardContents[standardIndex] || '';
                                 const mergeStatusId = `status-${globalRowIndex + 1}`;
                                 const mergeRowHTML = generateRowHTML({
@@ -1412,7 +1427,7 @@
                             for (let i = 1; i < segmentCount; i++) {
                                 if (taskIndex >= tasks.length) break;
                                 const taskName = tasks[taskIndex];
-                                const score = scoreList[scoreIndex] || '10'; // getDefaultScore(taskName);
+                                const score = scoreList[scoreIndex] || '10';
                                 const standardContent = standardContents[standardIndex] || '';
 
                                 generateTaskRow({
@@ -1430,7 +1445,7 @@
                             for (let i = 0; i < segmentCount; i++) {
                                 if (taskIndex >= tasks.length) break;
                                 const taskName = tasks[taskIndex];
-                                const score = scoreList[scoreIndex] || '10'; // getDefaultScore(taskName);
+                                const score = scoreList[scoreIndex] || '10';
                                 const standardContent = standardContents[standardIndex] || '';
 
                                 generateTaskRow({
@@ -1554,42 +1569,45 @@
                     totalCols++; // 加上考核评语列
                 }
 
+                // 计算每个评分列的合计，返回 [{ colInfo, sum }]
+                function calcColumnSums(excludeTotals) {
+                    const selector = excludeTotals
+                        ? 'input.score-input:not(.total-sum-input):not(.total-weighted-input)'
+                        : 'input.score-input';
+                    return visibleScoreColumns.map(colInfo => {
+                        let sum = 0;
+                        dataRows.forEach(row => {
+                            row.querySelectorAll(selector).forEach(input => {
+                                if (input.getAttribute('data-field') === colInfo.text) {
+                                    sum += parseFloat(input.value) || 0;
+                                }
+                            });
+                        });
+                        return { colInfo, sum };
+                    });
+                }
+
                 // 第一行：求和行
                 const sumRow = document.createElement('tr');
                 sumRow.className = 'total-row';
                 sumRow.style.background = '#fff3cd';
                 sumRow.style.fontWeight = 'bold';
 
-                // 前两列留空
-                let sumRowHTML = `<td></td><td></td>`;
+                const columnSums = calcColumnSums(false);
+                let weightedRowStandardValue = 0;
+                columnSums.forEach(item => {
+                    weightedRowStandardValue += item.sum * item.colInfo.percentage;
+                });
 
-                // 非自评时添加考核评语列（留空）
+                // 前两列留空，非自评时考核评语列留空，标准分左侧列显示"得分"，标准分列留空
+                let sumRowHTML = `<td></td><td></td>`;
                 if (!isSelfAssessment) {
                     sumRowHTML += `<td></td>`;
                 }
-
-                // 标准分左侧列显示"得分"
-                sumRowHTML += `<td>得分</td>`;
-
-                // 标准分列留空
-                sumRowHTML += `<td></td>`;
-
-                // 计算每个评分列的总和
-                visibleScoreColumns.forEach(colInfo => {
-                    let columnSum = 0;
-                    dataRows.forEach(row => {
-                        const inputs = row.querySelectorAll('input.score-input');
-                        inputs.forEach(input => {
-                            const field = input.getAttribute('data-field');
-                            if (field === colInfo.text) {
-                                const value = parseFloat(input.value) || 0;
-                                columnSum += value;
-                            }
-                        });
-                    });
-                    sumRowHTML += `<td><input type="number" class="score-input total-sum-input" data-column="${colInfo.text}" value="${columnSum.toFixed(2)}" readonly tabindex="-1"></td>`;
+                sumRowHTML += `<td>得分</td><td></td>`;
+                columnSums.forEach(item => {
+                    sumRowHTML += `<td><input type="number" class="score-input total-sum-input" data-column="${item.colInfo.text}" value="${item.sum.toFixed(2)}" readonly tabindex="-1"></td>`;
                 });
-
                 sumRow.innerHTML = sumRowHTML;
                 tbody.appendChild(sumRow);
 
@@ -1599,55 +1617,17 @@
                 weightedRow.style.background = '#d1ecf1';
                 weightedRow.style.fontWeight = 'bold';
 
-                // 前两列留空
+                // 前两列留空，非自评时考核评语列留空，标准分左侧列显示"加权分"
                 let weightedRowHTML = `<td></td><td></td>`;
-
-                // 非自评时添加考核评语列（留空）
                 if (!isSelfAssessment) {
                     weightedRowHTML += `<td></td>`;
                 }
-
-                // 标准分左侧列显示"加权分"
                 weightedRowHTML += `<td>加权分</td>`;
-
-                // 计算加权行标准分列的值（右侧同一行所有加权列之和）
-                let weightedRowStandardValue = 0;
-                visibleScoreColumns.forEach(colInfo => {
-                    let columnSum = 0;
-                    dataRows.forEach(row => {
-                        const inputs = row.querySelectorAll('input.score-input');
-                        inputs.forEach(input => {
-                            const field = input.getAttribute('data-field');
-                            if (field === colInfo.text) {
-                                const value = parseFloat(input.value) || 0;
-                                columnSum += value;
-                            }
-                        });
-                    });
-                    weightedRowStandardValue += columnSum * colInfo.percentage;
-                });
                 weightedRowHTML += `<td>${weightedRowStandardValue.toFixed(2)}</td>`;
-
-                // 计算每个评分列的加权值（求和值 × 百分比）
-                visibleScoreColumns.forEach(colInfo => {
-                    // 重新计算该列的总和
-                    let columnSum = 0;
-                    dataRows.forEach(row => {
-                        const inputs = row.querySelectorAll('input.score-input');
-                        inputs.forEach(input => {
-                            const field = input.getAttribute('data-field');
-                            if (field === colInfo.text) {
-                                const value = parseFloat(input.value) || 0;
-                                columnSum += value;
-                            }
-                        });
-                    });
-
-                    // 计算加权值
-                    const weightedValue = columnSum * colInfo.percentage;
-                    weightedRowHTML += `<td><input type="number" class="score-input total-weighted-input" data-column="${colInfo.text}" value="${weightedValue.toFixed(2)}" readonly tabindex="-1"></td>`;
+                columnSums.forEach(item => {
+                    const weightedValue = item.sum * item.colInfo.percentage;
+                    weightedRowHTML += `<td><input type="number" class="score-input total-weighted-input" data-column="${item.colInfo.text}" value="${weightedValue.toFixed(2)}" readonly tabindex="-1"></td>`;
                 });
-
                 weightedRow.innerHTML = weightedRowHTML;
                 tbody.appendChild(weightedRow);
 
@@ -1655,29 +1635,14 @@
                 function updateTotals() {
                     let weightedRowStandardValue = 0;
 
-                    // 重新计算求和行和加权行
-                    visibleScoreColumns.forEach(colInfo => {
-                        let columnSum = 0;
-                        dataRows.forEach(row => {
-                            const inputs = row.querySelectorAll('input.score-input:not(.total-sum-input):not(.total-weighted-input)');
-                            inputs.forEach(input => {
-                                const field = input.getAttribute('data-field');
-                                if (field === colInfo.text) {
-                                    const value = parseFloat(input.value) || 0;
-                                    columnSum += value;
-                                }
-                            });
-                        });
+                    calcColumnSums(true).forEach(item => {
+                        const weightedValue = item.sum * item.colInfo.percentage;
 
-                        // 更新求和行的值
-                        const sumInput = sumRow.querySelector(`input[data-column="${colInfo.text}"]`);
+                        const sumInput = sumRow.querySelector(`input[data-column="${item.colInfo.text}"]`);
                         if (sumInput) {
-                            sumInput.value = columnSum.toFixed(2);
+                            sumInput.value = item.sum.toFixed(2);
                         }
-
-                        // 更新加权行的值
-                        const weightedValue = columnSum * colInfo.percentage;
-                        const weightedInput = weightedRow.querySelector(`input[data-column="${colInfo.text}"]`);
+                        const weightedInput = weightedRow.querySelector(`input[data-column="${item.colInfo.text}"]`);
                         if (weightedInput) {
                             weightedInput.value = weightedValue.toFixed(2);
                         }
@@ -1747,7 +1712,7 @@
                 // 提交URL - 挂载到window全局对象，供签名功能、默认签名保存调用
                 window.submitURL = 'https://open.feishu.cn/anycross/trigger/callback/MDRkMjEzODNjOTQ0ZjJlMWUzNTIzZDQwY2I3NDQ0M2Ey';
 
-                // 设置按钮状态
+                // 设置按钮状态 - 挂载到window全局对象，供签名功能提交时调用
                 function setButtonState(loading, originalText) {
                     const submitBtn = document.getElementById('submitBtn');
                     if (!submitBtn) return;
@@ -1764,8 +1729,9 @@
                         submitBtn.style.cursor = 'pointer';
                     }
                 }
+                window.setButtonState = setButtonState;
 
-                // 处理提交响应
+                // 处理提交响应 - 挂载到window全局对象，供签名功能提交时调用
                 function handleResponse(data, originalText) {
                     if (data && data.includes('success')) {
                         alert('提交成功！');
@@ -1776,8 +1742,8 @@
                         setButtonState(false, originalText);
                     }
                 }
+                window.handleResponse = handleResponse;
 
-                // 提取校验逻辑为独立函数
                 function validateForm() {
                     const tbody = document.querySelector('table tbody');
                     if (!tbody) {
@@ -1850,7 +1816,7 @@
                     modalContent.style.maxHeight = availableHeight + 'px';
 
                     const title = modal.querySelector('.signature-modal-title');
-                    if (title) title.style.fontSize = narrowScreen ? '14px' : '18px';
+                    if (title) title.style.fontSize = narrowScreen ? '14px' : '22px';
 
                     const closeBtn = modal.querySelector('.signature-close-btn');
                     if (closeBtn) {
@@ -1867,9 +1833,7 @@
                     });
 
                     // 弹窗尺寸确定后重新计算画布像素尺寸
-                    if (window.resizeSignatureCanvas) {
-                        window.resizeSignatureCanvas();
-                    }
+                    window.resizeSignatureCanvas();
                 }
 
                 // 双击检测变量
@@ -1890,12 +1854,8 @@
                         submitClickTimer = setTimeout(function () {
                             // 超时，视为单击
                             submitClickCount = 0;
-                            // 单击逻辑：检查是否可跳过签名
+                            // 单击逻辑：需要签名时弹出签名窗口，否则直接提交
                             if (signatureValue) {
-                                if (window.signatureBase64 && typeof signature === 'string' && signature.startsWith('data:image/')) {
-                                    performFormSubmit();
-                                    return;
-                                }
                                 showSignatureModal();
                             } else {
                                 performFormSubmit();
@@ -1922,23 +1882,21 @@
                         const rows = tbody.querySelectorAll('tr');
                         rows.forEach(function (row) {
                             if (row.classList.contains('category-row') || row.classList.contains('total-row')) return;
-                            const textareas = row.querySelectorAll('textarea');
-                            const inputs = row.querySelectorAll('input');
                             // 按 data-field 收集 textarea 的值（完成情况、考核评语）
                             let completionValue = '';
                             let commentValue = '';
-                            textareas.forEach(function (ta) {
+                            row.querySelectorAll('textarea').forEach(function (ta) {
                                 const field = ta.getAttribute('data-field');
                                 if (field === 'completion') completionValue = ta.value;
                                 else if (field === 'comment') commentValue = ta.value;
                             });
-                            // 按 data-field 收集评分 input：第一个为自评分，其余为其他评分
+                            // 按 data-field 收集评分 input：第一个为自评分，其余为其他评分（排除汇总行只读框）
                             let selfScoreValue = '';
                             const otherScores = [];
-                            inputs.forEach(function (inp) {
+                            row.querySelectorAll('input.score-input').forEach(function (inp) {
+                                if (inp.classList.contains('total-sum-input') || inp.classList.contains('total-weighted-input')) return;
                                 const field = inp.getAttribute('data-field') || '';
-                                const isSelfScore = (window.scoreColumns && window.scoreColumns[0] && field === window.scoreColumns[0]);
-                                if (isSelfScore) {
+                                if (window.scoreColumns[0] && field === window.scoreColumns[0]) {
                                     selfScoreValue = inp.value;
                                 } else {
                                     otherScores.push(inp.value);
@@ -1948,7 +1906,7 @@
                                 completion: completionValue,
                                 selfScore: selfScoreValue
                             };
-                            if (!window.isSelfAssessment) {
+                            if (!isSelfAssessment) {
                                 item.comment = commentValue;
                                 item.otherScores = otherScores;
                             }
@@ -1979,17 +1937,9 @@
                 return result;
             }
 
-            // 失焦触发：表格文本框/数字框焦点离开后开始 10 秒防抖计时，计时结束保存当时的数据；刷新时由页面数据脚本读取 FromData 与 dataRaw 合并
+            // 失焦触发：表格文本框/数字框焦点离开后开始防抖计时，计时结束保存当时的数据；刷新时由页面数据脚本读取缓存与 dataRaw 合并
             (function initFromDataCache() {
-                const CACHE_DEBOUNCE = 10 * 1000;
                 let cacheTimer = null;
-
-                function isFieldValid(field, value) {
-                    if (field === 'completion' || field === 'comment') {
-                        return typeof value === 'string' && value.trim() !== '';
-                    }
-                    return isFinite(parseFloat(value));
-                }
 
                 function getDataRowIndex(row) {
                     const el = row.querySelector('textarea[data-row], input[data-row]');
@@ -2046,20 +1996,28 @@
                     return result;
                 }
 
-                function saveFromData() {
+                function buildCacheEntry(fromData) {
+                    return {
+                        month: month,
+                        userid: userid,
+                        checker: checker,
+                        savedAt: new Date().toISOString(),
+                        FromData: fromData
+                    };
+                }
+
+                function writeCache(fromData) {
                     try {
-                        FromData = collectFromData();
-                        localStorage.setItem(FROM_DATA_CACHE_KEY, JSON.stringify({
-                            month: month,
-                            userid: userid,
-                            checker: checker,
-                            savedAt: new Date().toISOString(),
-                            FromData: FromData
-                        }));
-                        console.log('表格内容已缓存为 FromData:', FromData);
+                        localStorage.setItem(FROM_DATA_CACHE_KEY, JSON.stringify(buildCacheEntry(fromData)));
                     } catch (e) {
                         console.error('FromData 缓存保存失败:', e);
                     }
+                }
+
+                function saveFromData() {
+                    FromData = collectFromData();
+                    writeCache(FromData);
+                    console.log('表格内容已缓存为 FromData:', FromData);
                 }
 
                 // 失焦后触发缓存：每次失焦重置 10 秒防抖计时，计时结束保存当时的数据
@@ -2103,7 +2061,6 @@
                 const clearBtn = document.getElementById('clearSignatureBtn');
                 const saveBtn = document.getElementById('saveSignatureBtn');
                 const previewSection = document.getElementById('signaturePreview');
-                const previewImg = document.getElementById('signaturePreviewImg');
 
                 // 设置canvas实际尺寸（支持高DPI屏幕）
                 function setupCanvas() {
@@ -2248,34 +2205,24 @@
                     return Math.sqrt(dx * dx + dy * dy);
                 }
 
-                // 保存并裁剪签名，然后提交表单
-                function saveSignature() {
-                    // 检查canvas是否有效
-                    let sourceWidth = canvas.width / window.devicePixelRatio;
-                    let sourceHeight = canvas.height / window.devicePixelRatio;
+                // 获取签名裁剪区域与SVG偏移：无签名时返回 null
+                function getSignatureCrop() {
+                    const sourceWidth = canvas.width / window.devicePixelRatio;
+                    const sourceHeight = canvas.height / window.devicePixelRatio;
+                    if (sourceWidth === 0 || sourceHeight === 0) return null;
 
-                    if (sourceWidth === 0 || sourceHeight === 0) {
-                        alert('签名区域无效，请重新打开签名窗口');
-                        return;
-                    }
-
-                    // 获取canvas像素数据（使用实际的canvas尺寸，考虑devicePixelRatio）
                     const actualWidth = canvas.width;
                     const actualHeight = canvas.height;
                     const imageData = ctx.getImageData(0, 0, actualWidth, actualHeight);
                     const data = imageData.data;
-                    // 寻找签名的边界
                     let minX = actualWidth, maxX = 0;
                     let minY = actualHeight, maxY = 0;
                     let hasSignature = false;
-                    // 遍历像素数据，找到有签名的区域
+
                     for (let y = 0; y < actualHeight; y++) {
                         for (let x = 0; x < actualWidth; x++) {
                             const index = (y * actualWidth + x) * 4;
-                            const alpha = data[index + 3];
-
-                            // 如果像素不是透明的（有签名）
-                            if (alpha > 0) {
+                            if (data[index + 3] > 0) {
                                 hasSignature = true;
                                 if (x < minX) minX = x;
                                 if (x > maxX) maxX = x;
@@ -2284,226 +2231,112 @@
                             }
                         }
                     }
-                    // 如果没有签名
-                    if (!hasSignature) {
-                        alert('请先进行签名');
-                        return;
-                    }
+                    if (!hasSignature) return null;
 
-                    // 计算裁剪区域，添加一些边距（转换为实际像素）
                     const padding = 10 * window.devicePixelRatio;
                     const cropX = Math.max(0, minX - padding);
                     const cropY = Math.max(0, minY - padding);
                     const cropWidth = Math.min(actualWidth - cropX, maxX - minX + padding * 2);
                     const cropHeight = Math.min(actualHeight - cropY, maxY - minY + padding * 2);
 
-                    // 创建临时canvas用于裁剪
-                    const tempCanvas = document.createElement('canvas');
-                    const tempCtx = tempCanvas.getContext('2d');
+                    return {
+                        cropX,
+                        cropY,
+                        cropWidth,
+                        cropHeight,
+                        svgWidth: cropWidth / window.devicePixelRatio,
+                        svgHeight: cropHeight / window.devicePixelRatio,
+                        svgOffsetX: cropX / window.devicePixelRatio,
+                        svgOffsetY: cropY / window.devicePixelRatio
+                    };
+                }
 
-                    // 设置临时canvas尺寸（考虑devicePixelRatio）
-                    const displayWidth = cropWidth / window.devicePixelRatio;
-                    const displayHeight = cropHeight / window.devicePixelRatio;
-                    tempCanvas.width = cropWidth;
-                    tempCanvas.height = cropHeight;
-
-                    // 填充白色背景
-                    tempCtx.fillStyle = '#fff';
-                    tempCtx.fillRect(0, 0, cropWidth, cropHeight);
-                    // 绘制裁剪后的签名（使用实际像素坐标）
-                    tempCtx.drawImage(canvas, cropX, cropY, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
-                    // 生成SVG格式签名
-                    const svgWidth = cropWidth / window.devicePixelRatio;
-                    const svgHeight = cropHeight / window.devicePixelRatio;
-                    const svgOffsetX = cropX / window.devicePixelRatio;
-                    const svgOffsetY = cropY / window.devicePixelRatio;
-
-                    // 按笔划分组路径点
+                // 按笔划构建SVG路径数据：每个笔划以M命令开始
+                function buildSignaturePathData(svgOffsetX, svgOffsetY) {
                     let pathSegments = [];
                     let currentSegment = [];
 
                     for (let i = 0; i < signaturePaths.length; i++) {
                         const point = signaturePaths[i];
                         if (point.type === 'move') {
-                            // 如果已有路径段，保存它
                             if (currentSegment.length > 0) {
                                 pathSegments.push(currentSegment);
                             }
-                            // 开始新的路径段
                             currentSegment = [{ x: point.x, y: point.y }];
                         } else if (point.type === 'line') {
                             currentSegment.push({ x: point.x, y: point.y });
                         }
                     }
-                    // 保存最后一个路径段
                     if (currentSegment.length > 0) {
                         pathSegments.push(currentSegment);
                     }
 
-                    // 对每个笔划段进行简化
-                    const simplifiedSegments = pathSegments.map(segment => {
-                        return simplifyPath(segment, 0.8);
-                    });
-
-                    // 构建SVG路径数据 - 每个笔划段生成独立的路径命令
                     let pathData = '';
-
-                    simplifiedSegments.forEach((segment) => {
+                    pathSegments.map(segment => simplifyPath(segment, 0.8)).forEach((segment) => {
                         if (segment.length === 0) return;
-
-                        // 每个笔划以M命令开始
                         pathData += `M ${(segment[0].x - svgOffsetX).toFixed(1)} ${(segment[0].y - svgOffsetY).toFixed(1)} `;
-
-                        // 添加后续的点
                         for (let i = 1; i < segment.length; i++) {
                             const x = segment[i].x - svgOffsetX;
                             const y = segment[i].y - svgOffsetY;
                             pathData += `L ${x.toFixed(1)} ${y.toFixed(1)} `;
                         }
                     });
+                    return pathData;
+                }
 
-                    // 创建SVG内容（使用模板字符串避免HTML解析器错误识别）
-                    const svgContent = `<svg width="${svgWidth}" height="${svgHeight}" xmlns="http://www.w3.org/2000/svg">` +
+                // 生成签名数据（data:image/svg+xml）。无签名或画布无效时返回 null
+                function buildSignatureData() {
+                    const crop = getSignatureCrop();
+                    if (!crop) return null;
+
+                    const pathData = buildSignaturePathData(crop.svgOffsetX, crop.svgOffsetY);
+                    const svgContent = `<svg width="${crop.svgWidth}" height="${crop.svgHeight}" xmlns="http://www.w3.org/2000/svg">` +
                         `<rect width="100%" height="100%" fill="white"></rect>` +
                         `<path d="${pathData}" stroke="black" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path>` +
                         `</svg>`;
-
-                    // 压缩SVG内容（移除空格、换行等）
                     const compressedSvg = svgContent
-                        .replace(/\s+/g, ' ') // 合并多个空白为单个空格
-                        .replace(/>\s+</g, '><') // 移除标签之间的空白
+                        .replace(/\s+/g, ' ')
+                        .replace(/>\s+</g, '><')
                         .trim();
-                    // 使用更高效的编码方式（直接URI编码代替Base64）
-                    const encodedSvg = encodeURIComponent(compressedSvg);
-                    const base64 = `data:image/svg+xml,${encodedSvg}`;
-                    window.signatureBase64 = base64;
-                    // 隐藏签名模态框
-                    const modal = document.getElementById('signatureModal');
-                    modal.style.display = 'none';
-                    // 恢复页面滚动和交互
+                    return `data:image/svg+xml,${encodeURIComponent(compressedSvg)}`;
+                }
+
+                // 关闭签名弹窗并恢复页面交互
+                function closeSignatureModal() {
+                    document.getElementById('signatureModal').style.display = 'none';
                     document.body.classList.remove('signature-modal-open');
-                    // 自动提交表单
+                }
+
+                // 保存并裁剪签名，然后提交表单
+                function saveSignature() {
+                    if (canvas.width === 0 || canvas.height === 0) {
+                        alert('签名区域无效，请重新打开签名窗口');
+                        return;
+                    }
+                    const signatureData = buildSignatureData();
+                    if (!signatureData) {
+                        alert('请先进行签名');
+                        return;
+                    }
+                    window.signatureBase64 = signatureData;
+                    closeSignatureModal();
                     performFormSubmit();
                 }
 
                 // 仅生成签名数据（不关闭弹窗、不提交表单），失败返回 null
                 function generateSignature() {
-                    let sourceWidth = canvas.width / window.devicePixelRatio;
-                    let sourceHeight = canvas.height / window.devicePixelRatio;
-
-                    if (sourceWidth === 0 || sourceHeight === 0) {
-                        return null;
-                    }
-
-                    const actualWidth = canvas.width;
-                    const actualHeight = canvas.height;
-                    const imageData = ctx.getImageData(0, 0, actualWidth, actualHeight);
-                    const data = imageData.data;
-
-                    let minX = actualWidth, maxX = 0;
-                    let minY = actualHeight, maxY = 0;
-                    let hasSignature = false;
-
-                    for (let y = 0; y < actualHeight; y++) {
-                        for (let x = 0; x < actualWidth; x++) {
-                            const index = (y * actualWidth + x) * 4;
-                            const alpha = data[index + 3];
-
-                            if (alpha > 0) {
-                                hasSignature = true;
-                                if (x < minX) minX = x;
-                                if (x > maxX) maxX = x;
-                                if (y < minY) minY = y;
-                                if (y > maxY) maxY = y;
-                            }
-                        }
-                    }
-
-                    if (!hasSignature) {
-                        return null;
-                    }
-
-                    const padding = 10 * window.devicePixelRatio;
-                    const cropX = Math.max(0, minX - padding);
-                    const cropY = Math.max(0, minY - padding);
-                    const cropWidth = Math.min(actualWidth - cropX, maxX - minX + padding * 2);
-                    const cropHeight = Math.min(actualHeight - cropY, maxY - minY + padding * 2);
-
-                    const svgOffsetX = cropX / window.devicePixelRatio;
-                    const svgOffsetY = cropY / window.devicePixelRatio;
-
-                    // 按笔划分组路径点
-                    let pathSegments = [];
-                    let currentSegment = [];
-
-                    for (let i = 0; i < signaturePaths.length; i++) {
-                        const point = signaturePaths[i];
-                        if (point.type === 'move') {
-                            if (currentSegment.length > 0) {
-                                pathSegments.push(currentSegment);
-                            }
-                            currentSegment = [{ x: point.x, y: point.y }];
-                        } else if (point.type === 'line') {
-                            currentSegment.push({ x: point.x, y: point.y });
-                        }
-                    }
-                    if (currentSegment.length > 0) {
-                        pathSegments.push(currentSegment);
-                    }
-
-                    const svgWidth = cropWidth / window.devicePixelRatio;
-                    const svgHeight = cropHeight / window.devicePixelRatio;
-
-                    const simplifiedSegments = pathSegments.map(segment => {
-                        return simplifyPath(segment, 0.8);
-                    });
-
-                    let pathData = '';
-
-                    simplifiedSegments.forEach((segment) => {
-                        if (segment.length === 0) return;
-
-                        pathData += `M ${(segment[0].x - svgOffsetX).toFixed(1)} ${(segment[0].y - svgOffsetY).toFixed(1)} `;
-
-                        for (let i = 1; i < segment.length; i++) {
-                            const x = segment[i].x - svgOffsetX;
-                            const y = segment[i].y - svgOffsetY;
-                            pathData += `L ${x.toFixed(1)} ${y.toFixed(1)} `;
-                        }
-                    });
-
-                    const svgContent = `<svg width="${svgWidth}" height="${svgHeight}" xmlns="http://www.w3.org/2000/svg">` +
-                        `<rect width="100%" height="100%" fill="white"></rect>` +
-                        `<path d="${pathData}" stroke="black" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path>` +
-                        `</svg>`;
-
-                    const compressedSvg = svgContent
-                        .replace(/\s+/g, ' ')
-                        .replace(/>\s+</g, '><')
-                        .trim();
-                    const encodedSvg = encodeURIComponent(compressedSvg);
-
-                    return `data:image/svg+xml,${encodedSvg}`;
+                    return buildSignatureData();
                 }
 
                 // 实际执行表单提交的函数
                 function performFormSubmit() {
                     const formData = window.collectFormData();
-
-                    // 仅在需要签名时添加签名数据
-                    if (signatureValue) {
-                        formData.signature = window.signatureBase64;
-                    }
-
-                    console.log('收集的表单数据:', formData);
-                    const submitBtn = document.getElementById('submitBtn');
-                    const originalText = submitBtn ? submitBtn.textContent : '提交';
+                    const items = formData.items;
+                    const originalText = document.getElementById('submitBtn') ? document.getElementById('submitBtn').textContent : '提交';
                     setButtonState(true, originalText);
 
-                    const items = formData.items;
                     let params;
-
-                    if (window.isSelfAssessment) {
+                    if (isSelfAssessment) {
                         params = new URLSearchParams({
                             self: form.userid,
                             month: month,
@@ -2512,10 +2345,6 @@
                             completion: JSON.stringify(items.map(item => item.completion || null)),
                             selfScore: JSON.stringify(items.map(item => item.selfScore * 1 || 0))
                         });
-                        // 仅在需要签名时添加签名参数
-                        if (signatureValue) {
-                            params.append('signature', window.signatureBase64);
-                        }
                     } else {
                         const shouldHideCEOColumn = (userid !== form["ceoid"] && checker !== form["ceo"]);
                         params = new URLSearchParams({
@@ -2529,17 +2358,18 @@
                             comment: JSON.stringify(items.map(item => item.comment || null)),
                             score: JSON.stringify(items.map(item => (item.otherScores && item.otherScores[0]) * 1 || 0))
                         });
-                        if (signatureValue) {
-                            params.append('signature', window.signatureBase64);
-                        }
                         if (!shouldHideCEOColumn) {
                             params.append('ceo', JSON.stringify(items.map(item => (item.otherScores && item.otherScores[1]) * 1 || 0)));
                         }
                     }
+                    // 仅在需要签名时追加签名参数
+                    if (signatureValue) {
+                        params.append('signature', window.signatureBase64);
+                    }
+
                     const requestURL = window.submitURL + '?' + params.toString();
                     fetch(requestURL, { method: 'GET' })
                         .then(response => {
-                            // 检查响应状态
                             if (!response.ok) {
                                 throw new Error('HTTP status ' + response.status);
                             }
@@ -2551,7 +2381,6 @@
                         })
                         .catch((error) => {
                             console.error('提交失败:', error);
-                            // 直接使用handleResponse处理失败
                             handleResponse('error:网络请求失败', originalText);
                         });
                 }
@@ -2634,10 +2463,7 @@
                 // 点击模态框背景关闭
                 document.getElementById('signatureModal').addEventListener('click', (e) => {
                     if (e.target.id === 'signatureModal') {
-                        const modal = document.getElementById('signatureModal');
-                        modal.style.display = 'none';
-                        // 恢复页面滚动和交互
-                        document.body.classList.remove('signature-modal-open');
+                        closeSignatureModal();
                     }
                 });
 
@@ -2645,10 +2471,7 @@
                 const closeBtn = document.querySelector('.signature-close-btn');
                 if (closeBtn) {
                     closeBtn.addEventListener('click', () => {
-                        const modal = document.getElementById('signatureModal');
-                        modal.style.display = 'none';
-                        // 恢复页面滚动和交互
-                        document.body.classList.remove('signature-modal-open');
+                        closeSignatureModal();
                     });
                 }
 
@@ -2664,10 +2487,7 @@
                 // ESC键关闭模态框
                 document.addEventListener('keydown', (e) => {
                     if (e.key === 'Escape' && document.getElementById('signatureModal').style.display === 'flex') {
-                        const modal = document.getElementById('signatureModal');
-                        modal.style.display = 'none';
-                        // 恢复页面滚动和交互
-                        document.body.classList.remove('signature-modal-open');
+                        closeSignatureModal();
                     }
                 });
 
