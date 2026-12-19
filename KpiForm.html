@@ -1050,7 +1050,7 @@
             const FROM_DATA_FIELDS = ['completion', 'selfScore', 'comment', 'score', 'ceo'];
             // 浏览器缓存名，与 initFromDataCache 逻辑的 CACHE_KEY 保持一致
             const FROM_DATA_CACHE_KEY = 'kpiFormDraft';
-            const CACHE_DEBOUNCE = 10 * 1000; // 保存防抖间隔
+            const CACHE_DEBOUNCE = 5 * 1000; // 保存防抖间隔
 
             // kpiFormDraft 以对象结构保存：一级键为 form["userid"] + 全局 userid，键值在 FromData 基础上合并 { name, userid }
             function getCacheKey() {
