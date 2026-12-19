@@ -64,6 +64,24 @@
             gap: 4px;
         }
 
+        @media screen and (min-width: 992px) {
+            .print-toolbar {
+                top: 8px;
+                right: 8px;
+                padding: 6px;
+                gap: 8px;
+            }
+
+            .print-toolbar button {
+                padding: 6px 14px;
+                font-size: 16px;
+            }
+
+            .print-toolbar label {
+                font-size: 16px;
+            }
+        }
+
         @media print {
             .print-toolbar {
                 display: none;
@@ -734,7 +752,7 @@
                 // 步骤2：获取页面元素和配置
                 const element = document.querySelector('.container'); // 要转换为PDF的容器元素
                 const isLandscape = document.getElementById('landscapeCheck').checked; // 是否横向打印
-                const title = document.getElementById('headerTitle').textContent || '考核表'; // PDF文件名
+                const title = `${typeof month !== 'undefined' ? month : ''}${form["项目名称"] || ''}${form["岗位"] || ''}（${form["name"] || ''}）绩效考核表`; // PDF文件名
 
                 // 步骤3：显示加载状态，防止用户重复点击
                 const btn = document.querySelector('.print-toolbar button');
