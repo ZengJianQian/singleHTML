@@ -2342,16 +2342,16 @@
                     return pathData;
                 }
 
-                // 统计原始笔画在竖直方向的净位移（画布 y 轴向下为正，向下笔画 dy>0）
-                function getVerticalStrokeBias() {
-                    let sumDy = 0;
+                // 统计原始笔画在水平方向的净位移（画布 x 轴向右为正，向左笔画 dx<0）
+                function getHorizontalStrokeBias() {
+                    let sumDx = 0;
                     for (let i = 1; i < signaturePaths.length; i++) {
                         const prev = signaturePaths[i - 1];
                         const curr = signaturePaths[i];
                         if (prev.type === 'move' || curr.type === 'move') continue;
-                        sumDy += curr.y - prev.y;
+                        sumDx += curr.x - prev.x;
                     }
-                    return sumDy;
+                    return sumDx;
                 }
 
                 // 生成签名数据（data:image/svg+xml）。无签名或画布无效时返回 null
@@ -2361,14 +2361,16 @@
 
                     const pathData = buildSignaturePathData(crop.svgOffsetX, crop.svgOffsetY);
                     const isPortrait = crop.svgHeight > crop.svgWidth;
-                    const svgWidth = isPortrait ? crop.svgHeight : crop.svgWidth;
-                    const svgHeight = isPortrait ? crop.svgWidth : crop.svgHeight;
+                    let svgWidth = crop.svgWidth;
+                    let svgHeight = crop.svgHeight;
                     let pathTransform = '';
+                    // 仅当笔画占用矩形为竖向（宽<高）时旋转为横向，使旋转后向下的笔画更多
                     if (isPortrait) {
-                        // 竖向转横向：用户正常书写向下笔画多于向上，旋转后须保持笔画为正向（向右多于向左）
-                        // 逆时针(matrix 0 -1 1 0) 将向下→向右；顺时针(matrix 0 1 -1 0) 将向上→向右
-                        const verticalBias = getVerticalStrokeBias();
-                        if (verticalBias > 0) {
+                        svgWidth = crop.svgHeight;
+                        svgHeight = crop.svgWidth;
+                        // 向左多于向右 → 逆时针90°（向左→向下）；向右多于向左 → 顺时针90°（向右→向下）
+                        const horizontalBias = getHorizontalStrokeBias();
+                        if (horizontalBias < 0) {
                             pathTransform = ` transform="matrix(0 -1 1 0 0 ${crop.svgWidth.toFixed(2)})"`;
                         } else {
                             pathTransform = ` transform="matrix(0 1 -1 0 ${crop.svgHeight.toFixed(2)} 0)"`;
