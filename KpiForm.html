@@ -126,12 +126,6 @@
             .signature-modal-content {
                 padding: 5px !important;
             }
-
-            #signatureCanvas {
-                width: 100% !important;
-                height: 100% !important;
-                flex: 1;
-            }
         }
 
         /* H5移动端优化 */
@@ -301,10 +295,6 @@
 
             .signature-modal-content {
                 padding: 12px !important;
-            }
-
-            #signatureCanvas {
-                height: 200px !important;
             }
 
             .signature-buttons button {
@@ -606,6 +596,11 @@
         body.signature-modal-open {
             overflow: hidden;
             touch-action: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            width: 100%;
         }
 
         /* 签名弹窗基础样式 */
@@ -690,6 +685,8 @@
             min-height: 120px;
             display: flex;
             overflow: hidden;
+            align-self: stretch;
+            position: relative;
         }
 
         #signatureCanvas {
@@ -697,6 +694,30 @@
             width: 100%;
             height: 100%;
             display: block;
+            background: transparent;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+            position: relative;
+            z-index: 1;
+        }
+
+        .signature-canvas-hint {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            color: #c8c8c8;
+            font-size: 16px;
+            letter-spacing: 0.1em;
+            white-space: nowrap;
+            line-height: 1;
+            text-align: center;
+            pointer-events: none;
+            user-select: none;
+            -webkit-user-select: none;
+            z-index: 0;
         }
 
         .signature-buttons {
@@ -981,15 +1002,16 @@
                 <div class="signature-body">
                     <div class="signature-canvas-wrapper"
                         style="border: 1px solid #ddd; border-radius: 4px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+                        <span class="signature-canvas-hint">横向书写</span>
                         <canvas id="signatureCanvas" style="cursor: crosshair; touch-action: none;"></canvas>
                     </div>
                     <div class="signature-buttons">
                         <button type="button" id="clearSignatureBtn" style="background: #f44336;">
-                            清除
+                            清空
                         </button>
                         <button type="button" id="defaultSignatureBtn" style="background: #2196F3;"
                             title="半年内使用该签名，双击提交考核表按钮可以再次进入签名界面。">
-                            设为默认签名
+                            设为默认
                         </button>
                         <button type="button" id="saveSignatureBtn" style="background: #4CAF50;" title="点击后会上传数据并关闭页面">
                             确认提交
@@ -1621,9 +1643,11 @@
                 weightedRow.style.fontWeight = 'bold';
 
                 // 前两列留空，非自评时考核评语列留空，标准分左侧列显示"加权分"
-                let weightedRowHTML = `<td></td><td></td>`;
+                let weightedRowHTML = `<td></td>`;
                 if (!isSelfAssessment) {
-                    weightedRowHTML += `<td></td>`;
+                    weightedRowHTML += `<td></td><td>(双击提交按钮可进入签名)</td>`;
+                } else {
+                    weightedRowHTML += `<td>(双击提交按钮可进入签名)</td>`;
                 }
                 weightedRowHTML += `<td>加权分</td>`;
                 weightedRowHTML += `<td>${weightedRowStandardValue.toFixed(2)}</td>`;
@@ -1799,14 +1823,38 @@
                 // 弹出签名窗口
                 function showSignatureModal() {
                     const modal = document.getElementById('signatureModal');
-                    const modalContent = modal.querySelector('.signature-modal-content');
 
+                    // 锁页面前先记录滚动位置，关闭时还原
+                    window.__signatureScrollY = window.pageYOffset || document.documentElement.scrollTop || 0;
+                    document.body.style.top = '-' + window.__signatureScrollY + 'px';
                     document.body.classList.add('signature-modal-open');
                     modal.style.display = 'flex';
 
-                    // 根据当前屏幕可视区域计算弹窗尺寸，基本铺满屏幕
-                    const viewportWidth = window.innerWidth || document.documentElement.clientWidth;
-                    const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+                    // 弹窗整体尺寸与可写区域一次性同步计算；布局完成后补一次校正
+                    window.applySignatureLayout();
+                    requestAnimationFrame(function () {
+                        window.applySignatureLayout();
+                    });
+                    setTimeout(function () {
+                        window.applySignatureLayout();
+                    }, 200);
+                }
+
+                // 统一计算弹窗整体尺寸、可写区域尺寸与画布位图尺寸
+                // 供打开弹窗、窗口缩放、屏幕旋转时复用
+                window.applySignatureLayout = function () {
+                    const modal = document.getElementById('signatureModal');
+                    if (!modal || modal.style.display === 'none') return;
+
+                    const modalContent = modal.querySelector('.signature-modal-content');
+                    const wrapper = modal.querySelector('.signature-canvas-wrapper');
+                    const canvas = document.getElementById('signatureCanvas');
+                    if (!modalContent || !wrapper || !canvas) return;
+
+                    // 使用 visualViewport 获取真机可视区域，避免被移动端工具栏/安全区裁切
+                    const vv = window.visualViewport;
+                    const viewportWidth = Math.round((vv && vv.width) || window.innerWidth || document.documentElement.clientWidth);
+                    const viewportHeight = Math.round((vv && vv.height) || window.innerHeight || document.documentElement.clientHeight);
                     const gap = Math.min(20, Math.round(Math.min(viewportWidth, viewportHeight) * 0.02));
                     const availableWidth = Math.max(200, viewportWidth - gap * 2);
                     const availableHeight = Math.max(150, viewportHeight - gap * 2);
@@ -1835,9 +1883,87 @@
                         btn.style.minWidth = narrowScreen ? '80px' : '120px';
                     });
 
-                    // 弹窗尺寸确定后重新计算画布像素尺寸
+                    // 先读取实际布局，按标题/按钮占位后剩余高度划定可写区域
+                    // 读取 clientHeight 会强制回流，确保拿到的是刚写入的尺寸
+                    const contentWidth = modalContent.clientWidth;
+                    const contentHeight = modalContent.clientHeight;
+                    const headerHeight = Math.round(modal.querySelector('.signature-modal-header').getBoundingClientRect().height);
+                    const buttonsHeight = Math.round(modal.querySelector('.signature-buttons').getBoundingClientRect().height);
+                    const bodyGap = Math.round(parseFloat(getComputedStyle(modal.querySelector('.signature-body')).rowGap) || 10);
+                    const wrapperBorder = Math.round(
+                        wrapper.getBoundingClientRect().height - wrapper.clientHeight
+                    ) || 2;
+
+                    const canvasWidth = Math.max(80, Math.round(contentWidth - wrapperBorder));
+                    const canvasHeight = Math.max(60, Math.round(
+                        contentHeight - headerHeight - buttonsHeight - bodyGap - wrapperBorder
+                    ));
+
+                    // 明确划定可写区域的显示尺寸，避免被上方空白挤压或截断
+                    wrapper.style.width = (canvasWidth + wrapperBorder) + 'px';
+                    wrapper.style.height = (canvasHeight + wrapperBorder) + 'px';
+                    wrapper.style.minHeight = (canvasHeight + wrapperBorder) + 'px';
+                    wrapper.style.flex = '0 0 auto';
+                    wrapper.style.maxWidth = '100%';
+
+                    canvas.style.width = canvasWidth + 'px';
+                    canvas.style.height = canvasHeight + 'px';
+                    canvas.style.maxWidth = '100%';
+                    canvas.style.maxHeight = '100%';
+
+                    window.__signatureWritableRect = {
+                        width: canvasWidth,
+                        height: canvasHeight,
+                        displayWidth: availableWidth,
+                        displayHeight: availableHeight
+                    };
+
+                    // 提示文字字号：横向尽量铺满可写区域宽度，同时不超过区域高度
+                    if (typeof window.fitSignatureHint === 'function') {
+                        window.fitSignatureHint(canvasWidth, canvasHeight);
+                    }
+
+                    // 显示尺寸确定后同步重算位图尺寸，使可写范围与外观一致
                     window.resizeSignatureCanvas();
-                }
+
+                    // 位图就绪后把已有签名加载到画布
+                    if (typeof window.restoreSignatureCanvas === 'function') {
+                        window.restoreSignatureCanvas();
+                    }
+                };
+
+                // 提示文字字号：横向尽量铺满可写区域宽度，同时不超过区域高度
+                window.fitSignatureHint = function (canvasWidth, canvasHeight) {
+                    const modal = document.getElementById('signatureModal');
+                    if (!modal) return;
+                    const hint = modal.querySelector('.signature-canvas-hint');
+                    if (!hint) return;
+
+                    const rect = window.__signatureWritableRect || {};
+                    const width = canvasWidth || rect.width || 0;
+                    const height = canvasHeight || rect.height || 0;
+                    if (width <= 0 || height <= 0) return;
+
+                    // 左右各留一点内边距，避免文字贴边
+                    const availableWidth = Math.max(40, width - Math.max(12, width * 0.06));
+                    const maxByHeight = Math.max(9, Math.floor(height * 0.7));
+
+                    // 以 16px 为基准测量单行文字宽度，再按比例放大到可用宽度
+                    const baseSize = 16;
+                    hint.style.maxWidth = 'none';
+                    hint.style.fontSize = baseSize + 'px';
+                    const measuredWidth = hint.scrollWidth || 0;
+
+                    let fitted = baseSize;
+                    if (measuredWidth > 0) {
+                        fitted = Math.floor(baseSize * availableWidth / measuredWidth*0.8);
+                    }
+                    fitted = Math.max(9, Math.min(maxByHeight, fitted));
+
+                    hint.style.fontSize = fitted + 'px';
+                    hint.style.maxWidth = availableWidth + 'px';
+                    hint.style.overflow = 'hidden';
+                };
 
                 // 双击检测变量
                 let submitClickCount = 0;
@@ -2122,14 +2248,35 @@
                 // 设置canvas实际尺寸（支持高DPI屏幕）
                 function setupCanvas() {
                     const rect = canvas.getBoundingClientRect();
+                    const displayWidth = Math.round(rect.width);
+                    const displayHeight = Math.round(rect.height);
                     // 弹窗未显示时不设置尺寸，避免被压缩成极小画布
-                    if (!rect.width || !rect.height) return;
+                    if (!displayWidth || !displayHeight) return;
 
-                    let width = Math.max(100, rect.width); // 最小宽度100px
-                    let height = Math.max(50, rect.height); // 最小高度50px
+                    const pixelWidth = Math.round(displayWidth * window.devicePixelRatio);
+                    const pixelHeight = Math.round(displayHeight * window.devicePixelRatio);
 
-                    canvas.width = width * window.devicePixelRatio;
-                    canvas.height = height * window.devicePixelRatio;
+                    // 尺寸未变化时保留已有笔迹，避免重复设置导致画布被清空
+                    if (canvas.width === pixelWidth && canvas.height === pixelHeight &&
+                        ctx.getTransform().a === window.devicePixelRatio) {
+                        return;
+                    }
+
+                    // 尺寸变化时先备份已绘制内容
+                    let backup = null;
+                    if (canvas.width > 0 && canvas.height > 0) {
+                        try {
+                            backup = document.createElement('canvas');
+                            backup.width = canvas.width;
+                            backup.height = canvas.height;
+                            backup.getContext('2d').drawImage(canvas, 0, 0);
+                        } catch (err) {
+                            backup = null;
+                        }
+                    }
+
+                    canvas.width = pixelWidth;
+                    canvas.height = pixelHeight;
 
                     // 重置变换矩阵
                     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -2140,6 +2287,30 @@
                     ctx.lineWidth = 2;
                     ctx.lineCap = 'round';
                     ctx.lineJoin = 'round';
+
+                    if (backup) {
+                        ctx.save();
+                        ctx.setTransform(1, 0, 0, 1, 0, 0);
+                        ctx.drawImage(backup, 0, 0);
+                        ctx.restore();
+                    }
+
+                    // 恢复自位图的签名没有路径信息，尺寸变化后按新尺寸重绘
+                    if (window.__signatureRestoredImage && signaturePaths.length === 0) {
+                        const source = window.__signatureRestoredImage;
+                        const img = new Image();
+                        img.onload = function () {
+                            if (window.__signatureRestoredImage !== source) return;
+                            const dw = canvas.width / window.devicePixelRatio;
+                            const dh = canvas.height / window.devicePixelRatio;
+                            ctx.clearRect(0, 0, dw, dh);
+                            const scale = Math.min(dw / img.width, dh / img.height);
+                            const drawWidth = img.width * scale;
+                            const drawHeight = img.height * scale;
+                            ctx.drawImage(img, (dw - drawWidth) / 2, (dh - drawHeight) / 2, drawWidth, drawHeight);
+                        };
+                        img.src = source;
+                    }
                 }
 
                 // 弹窗尺寸变化后调用，保证画布像素尺寸与显示尺寸一致
@@ -2147,8 +2318,24 @@
                     setupCanvas();
                 };
 
+                // 尺寸变化统一入口：重排弹窗整体大小 + 重新划定可写区域 + 重算位图
+                function relayoutSignature() {
+                    if (typeof window.applySignatureLayout === 'function') {
+                        window.applySignatureLayout();
+                    } else {
+                        setupCanvas();
+                    }
+                }
+
                 setupCanvas();
-                window.addEventListener('resize', setupCanvas);
+                window.addEventListener('resize', relayoutSignature);
+                window.addEventListener('orientationchange', function () {
+                    relayoutSignature();
+                    setTimeout(relayoutSignature, 300);
+                });
+                if (window.visualViewport) {
+                    window.visualViewport.addEventListener('resize', relayoutSignature);
+                }
 
                 let isDrawing = false;
                 let lastX = 0;
@@ -2157,9 +2344,14 @@
 
                 // 开始绘制
                 function startDrawing(e) {
+                    if (!isPointInside(e)) return;
+                    // 用户重新落笔后，恢复出来的位图不再作为导出数据
+                    window.__signatureRestoredImage = null;
                     isDrawing = true;
                     [lastX, lastY] = getCanvasCoordinates(e);
                     signaturePaths.push({ type: 'move', x: lastX, y: lastY });
+                    ctx.beginPath();
+                    ctx.moveTo(lastX, lastY);
                 }
 
                 // 结束绘制
@@ -2167,27 +2359,66 @@
                     isDrawing = false;
                 }
 
-                // 获取canvas坐标
-                function getCanvasCoordinates(e) {
+                // 获取canvas坐标（统一使用 client 坐标与 canvas 显示矩形换算，避免 offsetX/offsetY 在移动端不可靠）
+                function getPoint(e) {
                     const rect = canvas.getBoundingClientRect();
-                    let x, y;
+                    let clientX, clientY;
 
-                    // 获取原始触摸位置
-                    if (e.type.includes('touch')) {
-                        x = e.touches[0].clientX - rect.left;
-                        y = e.touches[0].clientY - rect.top;
+                    if (e.touches && e.touches.length > 0) {
+                        clientX = e.touches[0].clientX;
+                        clientY = e.touches[0].clientY;
+                    } else if (e.changedTouches && e.changedTouches.length > 0) {
+                        clientX = e.changedTouches[0].clientX;
+                        clientY = e.changedTouches[0].clientY;
                     } else {
-                        x = e.offsetX || e.clientX - rect.left;
-                        y = e.offsetY || e.clientY - rect.top;
+                        clientX = e.clientX;
+                        clientY = e.clientY;
                     }
 
-                    // 确保坐标在canvas范围内
-                    x = Math.max(0, Math.min(x, rect.width));
-                    y = Math.max(0, Math.min(y, rect.height));
-                    return [x, y];
+                    if (rect.width === 0 || rect.height === 0) return null;
+
+                    // 使用缩放比例换算，保证位图（-1~1 显示坐标）与像素完全对应
+                    return {
+                        x: (clientX - rect.left) * (canvas.width / window.devicePixelRatio) / rect.width,
+                        y: (clientY - rect.top) * (canvas.height / window.devicePixelRatio) / rect.height
+                    };
                 }
 
-                // 绘制
+                // 判断触点是否落在 canvas 显示矩形内
+                function isPointInside(e) {
+                    const rect = canvas.getBoundingClientRect();
+                    let clientX, clientY;
+
+                    if (e.touches && e.touches.length > 0) {
+                        clientX = e.touches[0].clientX;
+                        clientY = e.touches[0].clientY;
+                    } else if (e.changedTouches && e.changedTouches.length > 0) {
+                        clientX = e.changedTouches[0].clientX;
+                        clientY = e.changedTouches[0].clientY;
+                    } else {
+                        clientX = e.clientX;
+                        clientY = e.clientY;
+                    }
+
+                    if (clientX === undefined || clientY === undefined) return false;
+
+                    return clientX >= rect.left && clientX <= rect.right &&
+                        clientY >= rect.top && clientY <= rect.bottom;
+                }
+
+                // 获取canvas坐标（保留原函数名，供外部逻辑复用）
+                function getCanvasCoordinates(e) {
+                    const point = getPoint(e);
+                    if (!point) return [0, 0];
+                    const width = canvas.width / window.devicePixelRatio;
+                    const height = canvas.height / window.devicePixelRatio;
+                    return [
+                        Math.max(0, Math.min(point.x, width)),
+                        Math.max(0, Math.min(point.y, height))
+                    ];
+                }
+
+                // 绘制：手指移出可写区域时，把坐标钳制到边缘继续绘制（形成贴边长直线）
                 function draw(e) {
                     if (!isDrawing) return;
 
@@ -2210,8 +2441,181 @@
                     }
                     window.signatureBase64 = null;
                     window.hasManualSignature = false;
+                    window.__signatureRestoredSource = null;
+                    window.__signatureRestoredImage = null;
                     signaturePaths = []; // 清空路径记录
                 }
+
+                // 取出可供恢复的已有签名数据：优先 window.signatureBase64，其次 window.defaultSignature
+                function getExistingSignature() {
+                    const candidates = [window.signatureBase64, window.defaultSignature];
+                    for (let i = 0; i < candidates.length; i++) {
+                        const value = candidates[i];
+                        if (typeof value === 'string' && value.trim().length > 0 && value.startsWith('data:image/')) {
+                            return value;
+                        }
+                    }
+                    return null;
+                }
+
+                // 解码已存签名的 SVG 路径，得到可重新绘制的笔画坐标（CSS 像素）
+                function parseSvgSignaturePath(dataUrl) {
+                    try {
+                        const svg = dataUrl.indexOf('base64,') > -1
+                            ? window.atob(dataUrl.split('base64,')[1])
+                            : decodeURIComponent(dataUrl.split(',')[1] || '');
+
+                        const widthMatch = svg.match(/<svg[^>]*\bwidth="([\d.]+)"/);
+                        const heightMatch = svg.match(/<svg[^>]*\bheight="([\d.]+)"/);
+                        const svgWidth = widthMatch ? parseFloat(widthMatch[1]) : 0;
+                        const svgHeight = heightMatch ? parseFloat(heightMatch[1]) : 0;
+
+                        // 取出 path 的 d 属性与可能存在的旋转矩阵
+                        const pathMatch = svg.match(/<path[^>]*\bd="([^"]*)"(?:[^>]*)/);
+                        const transformMatch = svg.match(/<path[^>]*transform="([^"]*)"/);
+                        if (!pathMatch || !pathMatch[1].trim()) return null;
+
+                        // 记录旋转信息（竖向签名保存时被旋转过，恢复时要还原为横向书写状态）
+                        let rotate = null;
+                        if (transformMatch) {
+                            const nums = transformMatch[1].match(/([\d.\-]+)/g) || [];
+                            if (nums.length === 6) {
+                                rotate = {
+                                    a: parseFloat(nums[0]),
+                                    b: parseFloat(nums[1]),
+                                    c: parseFloat(nums[2]),
+                                    d: parseFloat(nums[3]),
+                                    e: parseFloat(nums[4]),
+                                    f: parseFloat(nums[5])
+                                };
+                            }
+                        }
+
+                        // M/L 命令解析为笔划点集
+                        const strokes = [];
+                        let current = null;
+                        const cmds = pathMatch[1].match(/[ML][^ML]*/g) || [];
+                        cmds.forEach(function (seg) {
+                            const type = seg[0];
+                            const nums = seg.slice(1).match(/([\d.\-]+)/g) || [];
+                            if (nums.length < 2) return;
+                            let px = parseFloat(nums[0]);
+                            let py = parseFloat(nums[1]);
+
+                            if (rotate) {
+                                // 逆变换：p' = R·p + t  →  p = R⁻¹·(p' - t)
+                                const dx = px - rotate.e;
+                                const dy = py - rotate.f;
+                                const det = rotate.a * rotate.d - rotate.b * rotate.c;
+                                if (Math.abs(det) > 1e-6) {
+                                    px = (rotate.d * dx - rotate.b * dy) / det;
+                                    py = (-rotate.c * dx + rotate.a * dy) / det;
+                                }
+                            }
+
+                            if (type === 'M') {
+                                current = [{ x: px, y: py }];
+                                strokes.push(current);
+                            } else if (current) {
+                                current.push({ x: px, y: py });
+                            }
+                        });
+
+                        if (strokes.length === 0) return null;
+                        return { strokes, svgWidth, svgHeight };
+                    } catch (err) {
+                        return null;
+                    }
+                }
+
+                // 把已存签名加载到画布：优先按路径重绘，失败则直接绘制图片
+                // 仅在画布为空时加载，避免重复打开/缩放时叠加之前的笔迹
+                function restoreExistingSignature() {
+                    if (signaturePaths.length > 0) return;
+                    // 仅在画布已有有效尺寸时加载
+                    if (canvas.width <= 0 || canvas.height <= 0) return;
+                    const existing = getExistingSignature();
+                    if (!existing) return;
+                    // 同一份签名不重复加载，避免缩放/旋转时重复叠加
+                    if (window.__signatureRestoredSource === existing) return;
+                    window.__signatureRestoredSource = existing;
+
+                    const parsed = parseSvgSignaturePath(existing);
+                    if (parsed && parsed.strokes.length > 0) {
+                        const displayWidth = canvas.width / window.devicePixelRatio;
+                        const displayHeight = canvas.height / window.devicePixelRatio;
+
+                        // 适配：按比例缩放并把签名居中
+                        const contentWidth = parsed.svgWidth || displayWidth;
+                        const contentHeight = parsed.svgHeight || displayHeight;
+                        const margin = 12;
+                        const scale = Math.min(
+                            (displayWidth - margin * 2) / contentWidth,
+                            (displayHeight - margin * 2) / contentHeight
+                        );
+                        const offsetX = (displayWidth - contentWidth * scale) / 2;
+                        const offsetY = (displayHeight - contentHeight * scale) / 2;
+
+                        signaturePaths = [];
+                        parsed.strokes.forEach(function (stroke) {
+                            stroke.forEach(function (p, idx) {
+                                signaturePaths.push({
+                                    type: idx === 0 ? 'move' : 'line',
+                                    x: offsetX + p.x * scale,
+                                    y: offsetY + p.y * scale
+                                });
+                            });
+                        });
+
+                        ctx.strokeStyle = '#000';
+                        ctx.lineWidth = 2;
+                        ctx.lineCap = 'round';
+                        ctx.lineJoin = 'round';
+                        let lastPoint = null;
+                        signaturePaths.forEach(function (point) {
+                            if (point.type === 'move') {
+                                lastPoint = point;
+                                return;
+                            }
+                            if (!lastPoint) {
+                                lastPoint = point;
+                                return;
+                            }
+                            ctx.beginPath();
+                            ctx.moveTo(lastPoint.x, lastPoint.y);
+                            ctx.lineTo(point.x, point.y);
+                            ctx.stroke();
+                            lastPoint = point;
+                        });
+                        return;
+                    }
+
+                    // 兼容位图（png/jpeg 等 data URL）：直接绘制，等比缩放到画布中央
+                    const img = new Image();
+                    img.onload = function () {
+                        if (signaturePaths.length > 0) return;
+                        const displayWidth = canvas.width / window.devicePixelRatio;
+                        const displayHeight = canvas.height / window.devicePixelRatio;
+                        const scale = Math.min(displayWidth / img.width, displayHeight / img.height);
+                        const drawWidth = img.width * scale;
+                        const drawHeight = img.height * scale;
+                        const dx = (displayWidth - drawWidth) / 2;
+                        const dy = (displayHeight - drawHeight) / 2;
+                        ctx.drawImage(img, dx, dy, drawWidth, drawHeight);
+                        // 位图没有可重建的路径，导出时直接复用原始数据
+                        window.__signatureRestoredImage = existing;
+                    };
+                    img.onerror = function () {
+                        console.warn('已有签名数据无法解析，已跳过加载');
+                        window.__signatureRestoredSource = null;
+                    };
+                    img.src = existing;
+                }
+
+                // 对外暴露：弹窗布局完成后加载已有签名
+                window.restoreSignatureCanvas = function () {
+                    restoreExistingSignature();
+                };
 
                 // 路径优化：减少点数量（使用Ramer-Douglas-Peucker算法简化路径）
                 function simplifyPath(points, tolerance = 0.5) {
@@ -2356,6 +2760,9 @@
 
                 // 生成签名数据（data:image/svg+xml）。无签名或画布无效时返回 null
                 function buildSignatureData() {
+                    if (window.__signatureRestoredImage) {
+                        return window.__signatureRestoredImage;
+                    }
                     const crop = getSignatureCrop();
                     if (!crop) return null;
 
@@ -2391,6 +2798,11 @@
                 function closeSignatureModal() {
                     document.getElementById('signatureModal').style.display = 'none';
                     document.body.classList.remove('signature-modal-open');
+                    document.body.style.top = '';
+                    // 还原打开弹窗前页面的滚动位置
+                    const scrollY = window.__signatureScrollY || 0;
+                    window.scrollTo(0, scrollY);
+                    window.__signatureScrollY = 0;
                 }
 
                 // 保存并裁剪签名，然后提交表单
@@ -2482,26 +2894,23 @@
                 canvas.addEventListener('mouseout', stopDrawing);
                 // 确保鼠标离开窗口也能停止绘制
                 document.addEventListener('mouseup', stopDrawing);
-                // 触摸事件支持（H5优化）- 只有触控落点在手写区时才禁止滑动
-                let touchStartedOnCanvas = false;
+                // 触摸事件支持（H5优化）：手写区内部按画布坐标绘制，浏览器默认手势全部屏蔽
                 canvas.addEventListener('touchstart', (e) => {
-                    touchStartedOnCanvas = true;
                     e.preventDefault();
                     startDrawing(e);
                 }, { passive: false });
                 canvas.addEventListener('touchmove', (e) => {
-                    if (touchStartedOnCanvas) {
-                        e.preventDefault();
-                    }
+                    e.preventDefault();
                     draw(e);
                 }, { passive: false });
                 canvas.addEventListener('touchend', (e) => {
-                    if (touchStartedOnCanvas) {
-                        e.preventDefault();
-                        touchStartedOnCanvas = false;
-                    }
+                    e.preventDefault();
                     stopDrawing(e);
                 }, { passive: false });
+                // 防止长按弹出菜单/选中文字
+                canvas.addEventListener('contextmenu', (e) => {
+                    e.preventDefault();
+                });
                 // 确保触摸离开窗口也能停止绘制
                 document.addEventListener('touchend', stopDrawing, { passive: true });
                 // 添加触摸事件优化
