@@ -1956,7 +1956,7 @@
 
                     let fitted = baseSize;
                     if (measuredWidth > 0) {
-                        fitted = Math.floor(baseSize * availableWidth / measuredWidth*0.8);
+                        fitted = Math.floor(baseSize * availableWidth / measuredWidth * 0.8);
                     }
                     fitted = Math.max(9, Math.min(maxByHeight, fitted));
 
@@ -2262,21 +2262,15 @@
                         return;
                     }
 
-                    // 尺寸变化时先备份已绘制内容
-                    let backup = null;
-                    if (canvas.width > 0 && canvas.height > 0) {
-                        try {
-                            backup = document.createElement('canvas');
-                            backup.width = canvas.width;
-                            backup.height = canvas.height;
-                            backup.getContext('2d').drawImage(canvas, 0, 0);
-                        } catch (err) {
-                            backup = null;
-                        }
-                    }
+                    // 记录旧基准尺寸，用于把已有路径等比映射到新尺寸
+                    const oldBase = window.__signaturePathsBase || null;
 
                     canvas.width = pixelWidth;
                     canvas.height = pixelHeight;
+
+                    // 必须显式设回 style 尺寸，否则 canvas 的 CSS 默认值会覆盖实测尺寸
+                    canvas.style.width = displayWidth + 'px';
+                    canvas.style.height = displayHeight + 'px';
 
                     // 重置变换矩阵
                     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -2288,11 +2282,42 @@
                     ctx.lineCap = 'round';
                     ctx.lineJoin = 'round';
 
-                    if (backup) {
-                        ctx.save();
-                        ctx.setTransform(1, 0, 0, 1, 0, 0);
-                        ctx.drawImage(backup, 0, 0);
-                        ctx.restore();
+                    // 尺寸变化后按新尺寸重新缩放已有路径并重绘，保证笔迹与画布匹配
+                    if (signaturePaths.length > 0 && oldBase &&
+                        oldBase.width > 0 && oldBase.height > 0) {
+                        const scaleX = displayWidth / oldBase.width;
+                        const scaleY = displayHeight / oldBase.height;
+                        signaturePaths.forEach(function (point) {
+                            point.x *= scaleX;
+                            point.y *= scaleY;
+                        });
+                        window.__signaturePathsBase = {
+                            width: displayWidth,
+                            height: displayHeight
+                        };
+
+                        let lastPoint = null;
+                        signaturePaths.forEach(function (point) {
+                            if (point.type === 'move') {
+                                lastPoint = point;
+                                return;
+                            }
+                            if (!lastPoint) {
+                                lastPoint = point;
+                                return;
+                            }
+                            ctx.beginPath();
+                            ctx.moveTo(lastPoint.x, lastPoint.y);
+                            ctx.lineTo(point.x, point.y);
+                            ctx.stroke();
+                            lastPoint = point;
+                        });
+                    } else if (signaturePaths.length > 0) {
+                        // 无旧基准时至少记录当前尺寸
+                        window.__signaturePathsBase = {
+                            width: displayWidth,
+                            height: displayHeight
+                        };
                     }
 
                     // 恢复自位图的签名没有路径信息，尺寸变化后按新尺寸重绘
@@ -2347,6 +2372,14 @@
                     if (!isPointInside(e)) return;
                     // 用户重新落笔后，恢复出来的位图不再作为导出数据
                     window.__signatureRestoredImage = null;
+                    // 落笔时同步当前画布显示尺寸，作为后续尺寸变化的缩放基准
+                    const rect = canvas.getBoundingClientRect();
+                    if (rect.width > 0 && rect.height > 0) {
+                        window.__signaturePathsBase = {
+                            width: Math.round(rect.width),
+                            height: Math.round(rect.height)
+                        };
+                    }
                     isDrawing = true;
                     [lastX, lastY] = getCanvasCoordinates(e);
                     signaturePaths.push({ type: 'move', x: lastX, y: lastY });
@@ -2444,6 +2477,7 @@
                     window.__signatureRestoredSource = null;
                     window.__signatureRestoredImage = null;
                     signaturePaths = []; // 清空路径记录
+                    window.__signaturePathsBase = null;
                 }
 
                 // 取出可供恢复的已有签名数据：优先 window.signatureBase64，其次 window.defaultSignature
@@ -2536,9 +2570,21 @@
                     if (canvas.width <= 0 || canvas.height <= 0) return;
                     const existing = getExistingSignature();
                     if (!existing) return;
-                    // 同一份签名不重复加载，避免缩放/旋转时重复叠加
-                    if (window.__signatureRestoredSource === existing) return;
+                    const displayWidth = canvas.width / window.devicePixelRatio;
+                    const displayHeight = canvas.height / window.devicePixelRatio;
+
+                    // 同一份签名在相同尺寸下不重复加载；画布尺寸变化后需按新尺寸重新恢复
+                    const restoredBase = window.__signatureRestoredBase || null;
+                    if (window.__signatureRestoredSource === existing && restoredBase &&
+                        Math.abs(restoredBase.width - displayWidth) < 1 &&
+                        Math.abs(restoredBase.height - displayHeight) < 1) {
+                        return;
+                    }
                     window.__signatureRestoredSource = existing;
+                    window.__signatureRestoredBase = {
+                        width: displayWidth,
+                        height: displayHeight
+                    };
 
                     const parsed = parseSvgSignaturePath(existing);
                     if (parsed && parsed.strokes.length > 0) {
@@ -2566,6 +2612,12 @@
                                 });
                             });
                         });
+
+                        // 记录恢复时的画布显示尺寸，供后续尺寸变化等比缩放
+                        window.__signaturePathsBase = {
+                            width: displayWidth,
+                            height: displayHeight
+                        };
 
                         ctx.strokeStyle = '#000';
                         ctx.lineWidth = 2;
