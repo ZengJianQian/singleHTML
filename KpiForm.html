@@ -1116,8 +1116,10 @@
             // 将 FromData 合并进 dataRaw：dataRaw 为空或无效的项用缓存值补齐，结果仍保持 JSON 字符串格式
             mergeFromDataFieldData(dataRaw, FromData);
             let signatureValue = true;
+            window.defaultSignature = "";
             if (typeof signature === 'string' && signature.trim().length > 0 && signature.startsWith('data:image/')) {
                 window.signatureBase64 = signature;
+                window.defaultSignature = signature;
                 signatureValue = false;
             }
             const name = form["name"];
@@ -2207,6 +2209,7 @@
                         previewSection.style.display = 'none';
                     }
                     window.signatureBase64 = null;
+                    window.hasManualSignature = false;
                     signaturePaths = []; // 清空路径记录
                 }
 
@@ -2339,15 +2342,41 @@
                     return pathData;
                 }
 
+                // 统计原始笔画在竖直方向的净位移（画布 y 轴向下为正，向下笔画 dy>0）
+                function getVerticalStrokeBias() {
+                    let sumDy = 0;
+                    for (let i = 1; i < signaturePaths.length; i++) {
+                        const prev = signaturePaths[i - 1];
+                        const curr = signaturePaths[i];
+                        if (prev.type === 'move' || curr.type === 'move') continue;
+                        sumDy += curr.y - prev.y;
+                    }
+                    return sumDy;
+                }
+
                 // 生成签名数据（data:image/svg+xml）。无签名或画布无效时返回 null
                 function buildSignatureData() {
                     const crop = getSignatureCrop();
                     if (!crop) return null;
 
                     const pathData = buildSignaturePathData(crop.svgOffsetX, crop.svgOffsetY);
-                    const svgContent = `<svg width="${crop.svgWidth}" height="${crop.svgHeight}" xmlns="http://www.w3.org/2000/svg">` +
+                    const isPortrait = crop.svgHeight > crop.svgWidth;
+                    const svgWidth = isPortrait ? crop.svgHeight : crop.svgWidth;
+                    const svgHeight = isPortrait ? crop.svgWidth : crop.svgHeight;
+                    let pathTransform = '';
+                    if (isPortrait) {
+                        // 竖向转横向：用户正常书写向下笔画多于向上，旋转后须保持笔画为正向（向右多于向左）
+                        // 逆时针(matrix 0 -1 1 0) 将向下→向右；顺时针(matrix 0 1 -1 0) 将向上→向右
+                        const verticalBias = getVerticalStrokeBias();
+                        if (verticalBias > 0) {
+                            pathTransform = ` transform="matrix(0 -1 1 0 0 ${crop.svgWidth.toFixed(2)})"`;
+                        } else {
+                            pathTransform = ` transform="matrix(0 1 -1 0 ${crop.svgHeight.toFixed(2)} 0)"`;
+                        }
+                    }
+                    const svgContent = `<svg width="${svgWidth}" height="${svgHeight}" xmlns="http://www.w3.org/2000/svg">` +
                         `<rect width="100%" height="100%" fill="white"></rect>` +
-                        `<path d="${pathData}" stroke="black" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path>` +
+                        `<path${pathTransform} d="${pathData}" stroke="black" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path>` +
                         `</svg>`;
                     const compressedSvg = svgContent
                         .replace(/\s+/g, ' ')
@@ -2374,6 +2403,7 @@
                         return;
                     }
                     window.signatureBase64 = signatureData;
+                    window.hasManualSignature = true;
                     closeSignatureModal();
                     performFormSubmit();
                 }
@@ -2417,9 +2447,11 @@
                             params.append('ceo', JSON.stringify(items.map(item => (item.otherScores && item.otherScores[1]) * 1 || 0)));
                         }
                     }
-                    // 仅在需要签名时追加签名参数
-                    if (signatureValue) {
+                    // 用户通过弹窗手写签名则提交手写签名；否则提交外部的 signature；两者都为空则不传
+                    if (window.hasManualSignature && typeof window.signatureBase64 === 'string' && window.signatureBase64.length > 0) {
                         params.append('signature', window.signatureBase64);
+                    } else if (typeof window.defaultSignature === 'string' && window.defaultSignature.trim().length > 0) {
+                        params.append('signature', window.defaultSignature);
                     }
 
                     const requestURL = window.submitURL + '?' + params.toString();
